@@ -61,6 +61,8 @@
   const sndHit   = () => { beep(520, 0.10, "square", 0.16, 900); beep(120, 0.18, "sawtooth", 0.10, 60); };
   const sndHurt  = () => beep(140, 0.25, "sawtooth", 0.18, 50);
   const sndOver  = () => { beep(300,0.2,"square",0.15,120); setTimeout(()=>beep(200,0.3,"square",0.15,80),150); setTimeout(()=>beep(120,0.5,"square",0.15,50),320); };
+  const sndDance = () => { beep(660,0.08,"square",0.08,880); setTimeout(()=>beep(880,0.08,"square",0.08,990),90); };
+  const sndTick  = () => beep(1000, 0.05, "square", 0.12, 700);
 
   // ---------------- Input ----------------
   const keys = {};
@@ -89,23 +91,24 @@
 
   // ---------------- Game state ----------------
   let state = "start";           // start | playing | over
-  let energy, score, best = 0, killed;
+  let timeLeft, score, best = 0, killed;
   let aimX, aimY;
   let enemies, particles;
-  let spawnTimer, spawnGap;
+  let spawnTimer, targetEnemies;
   let punch, punchCd;
-  let flash, shake, elapsed;
+  let flash, shake, elapsed, lastTickSec;
   let rocks = makeRocks();
 
   function startGame() {
     state = "playing";
-    energy = 100; score = 0; killed = 0;
+    timeLeft = 30; score = 0; killed = 0;
     aimX = W/2; aimY = HORIZON - 6;
     enemies = []; particles = [];
-    spawnGap = 2.4; spawnTimer = 0.8;
+    spawnTimer = 0; targetEnemies = 5;
     punch = null; punchCd = 0;
-    flash = 0; shake = 0; elapsed = 0;
+    flash = 0; shake = 0; elapsed = 0; lastTickSec = 6;
     rocks = makeRocks();
+    for (let i = 0; i < targetEnemies; i++) enemies.push(newEnemyProps());
   }
 
   function makeRocks() {
@@ -121,65 +124,85 @@
   }
 
   // ---------------- Enemies ----------------
-  function spawnEnemy() {
-    if (enemies.length >= 6) return;
-    enemies.push({
-      x: 24 + Math.random() * (W - 48),
-      z: 1.0,                       // 1 = far horizon, 0 = at player
-      vis: 0.05,                    // visibility 0..1
-      moving: false,
-      timer: 0.4 + Math.random()*1.0,
-      drift: (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random()*8),
-      speed: 0.085 + Math.random()*0.05,
+  // Los enemigos NO se mueven: se quedan quietos y camuflados.
+  // Solo se ven sus OJOS de vez en cuando (parpadeo). Si tardas mucho en
+  // golpearlos, se ponen a BAILAR y cambian de lugar (se teletransportan).
+  function newEnemyProps() {
+    const patience = Math.max(3, 7 - killed * 0.06) * (0.8 + Math.random() * 0.5);
+    return {
+      x: 22 + Math.random() * (W - 44),
+      z: 0.62 + Math.random() * 0.28,   // siempre al fondo, cerca del horizonte (no vienen al frente)
+      state: "hidden",                  // hidden | dancing
       alive: true,
-      attackT: 0
-    });
+      patience: patience,               // segundos antes de ponerse a bailar
+      blinkIn: 0.4 + Math.random() * 1.4, // tiempo hasta el próximo parpadeo
+      blinkT: 0,                        // parpadeo restante
+      blinkDur: 0.3,
+      danceT: 0,
+      wob: Math.random() * Math.PI * 2  // fase de animación
+    };
+  }
+  function spawnEnemy() {
+    if (enemies.length >= targetEnemies) return;
+    enemies.push(newEnemyProps());
+  }
+  function relocate(e) {                 // cambia de lugar tras bailar
+    const p = newEnemyProps();
+    e.x = p.x; e.z = p.z; e.state = "hidden";
+    e.patience = p.patience;
+    e.blinkIn = 0.4 + Math.random() * 0.9;
+    e.blinkT = 0; e.danceT = 0;
   }
 
   function enemyGeom(e) {
-    const g = 1 - e.z;                       // 0 far .. 1 near
-    const h = 11 + g * g * 118;              // height grows fast when close
+    const g = 1 - e.z;                       // 0 lejos .. 1 cerca (más grande)
+    const h = 24 + g * g * 90;
     const w = h * 0.42;
-    const baseY = HORIZON + g * (GROUND_BOTTOM - HORIZON) + g * 6;
-    return { h, w, baseY, topY: baseY - h, x: e.x };
+    let ox = 0, oy = 0;
+    if (e.state === "dancing") {              // bamboleo del baile
+      ox = Math.sin(e.wob * 2.2) * w * 0.45;
+      oy = -Math.abs(Math.sin(e.wob * 3.0)) * h * 0.18;
+    }
+    const baseY = HORIZON + g * (GROUND_BOTTOM - HORIZON) + g * 4 + oy;
+    return { h, w, baseY, topY: baseY - h, x: e.x + ox };
   }
 
   function updateEnemies(dt) {
+    // Mantener el campo poblado
     spawnTimer -= dt;
-    if (spawnTimer <= 0) {
+    if (enemies.length < targetEnemies && spawnTimer <= 0) {
       spawnEnemy();
-      spawnGap = Math.max(0.9, spawnGap - 0.05);
-      spawnTimer = spawnGap + Math.random()*0.8;
+      spawnTimer = 0.3 + Math.random() * 0.7;
     }
 
     for (const e of enemies) {
       if (!e.alive) continue;
-      e.timer -= dt;
-      if (e.timer <= 0) {
-        e.moving = !e.moving;
-        e.timer = e.moving ? (0.4 + Math.random()*0.7) : (0.5 + Math.random()*1.4);
-        if (e.moving) e.drift = (Math.random() < 0.5 ? -1 : 1) * (6 + Math.random()*10);
-      }
-      if (e.moving) {
-        e.z -= e.speed * dt;
-        e.x += e.drift * dt;
-        e.x = Math.max(14, Math.min(W-14, e.x));
-        e.vis += (0.9 - e.vis) * Math.min(1, dt*7);
-      } else {
-        e.vis += (0.06 - e.vis) * Math.min(1, dt*4);
-      }
+      e.wob += dt * 6;
 
-      // Reached the player -> attack, drain energy
-      if (e.z <= 0.02) {
-        e.alive = false;
-        energy -= 16;
-        flash = 1;
-        shake = 6;
-        sndHurt();
-        if (energy <= 0) { energy = 0; gameOver(); }
+      if (e.state === "hidden") {
+        // Ciclo de parpadeo de ojos
+        if (e.blinkT > 0) {
+          e.blinkT -= dt;
+        } else {
+          e.blinkIn -= dt;
+          if (e.blinkIn <= 0) {
+            e.blinkDur = e.blinkT = 0.22 + Math.random() * 0.22;
+            e.blinkIn = Math.max(0.7, 2.2 - killed * 0.02) * (0.6 + Math.random());
+          }
+        }
+        // Se le acaba la paciencia -> a bailar
+        e.patience -= dt;
+        if (e.patience <= 0) {
+          e.state = "dancing";
+          e.danceT = 1.7;
+          sndDance();
+        }
+      } else { // dancing
+        e.danceT -= dt;
+        if (e.danceT <= 0) relocate(e);
       }
     }
-    enemies = enemies.filter(e => e.alive || e._fade > 0);
+    enemies = enemies.filter(e => e.alive);
   }
 
   function gameOver() {
@@ -208,13 +231,19 @@
     }
     if (target) {
       const e = target.e;
+      const dancing = e.state === "dancing";
       e.alive = false;
       punch.hit = true;
       killed++;
-      const pts = Math.round(60 + e.z * 140);   // farther (smaller) = more points
+      let pts = Math.round(50 + e.z * 150);      // más lejano (chico) = más puntos
+      if (dancing) pts = Math.round(pts * 0.5);  // bailando es más fácil, vale menos
       score += pts;
+      const bonus = Math.max(1.3, 3.0 - killed * 0.05);  // segundos ganados
+      timeLeft = Math.min(timeLeft + bonus, 60);
       spawnParticles(target.gm.x, target.gm.topY + target.gm.h*0.4, pts);
-      flash = 0.25;
+      particles.push({ x: target.gm.x, y: target.gm.topY - 8, txt: "+"+bonus.toFixed(1)+"s",
+                       col: "#6effa0", life: 1.1, t: 0, vy: -20, vx: 0 });
+      flash = 0.2;
       sndHit();
     }
   }
@@ -228,7 +257,7 @@
         col: ["#ffe14d","#ff7a3c","#ffffff"][i%3]
       });
     }
-    particles.push({ x, y: y-6, txt: "+"+pts, life: 0.9, t: 0, vy: -26, vx: 0 });
+    particles.push({ x, y: y-6, txt: "+"+pts, col: "#ffe14d", life: 0.9, t: 0, vy: -26, vx: 0 });
   }
 
   function updateParticles(dt) {
@@ -244,6 +273,14 @@
   function update(dt) {
     if (state !== "playing") return;
     elapsed += dt;
+
+    // Cuenta regresiva: se pierde por tiempo
+    timeLeft -= dt;
+    if (timeLeft < 5.5) {
+      const s = Math.ceil(timeLeft);
+      if (s !== lastTickSec) { lastTickSec = s; if (s > 0) { sndTick(); flash = 0.4; } }
+    }
+    if (timeLeft <= 0) { timeLeft = 0; gameOver(); return; }
 
     // Aim movement
     const sp = 128;
@@ -314,42 +351,86 @@
     }
   }
 
-  function drawEnemy(e) {
-    const gm = enemyGeom(e);
-    const a = Math.max(0, Math.min(1, e.vis));
-    if (a < 0.02) return;
-    const x = gm.x, base = gm.baseY, h = gm.h, w = gm.w;
+  function drawArm(x, y, len, w, ang, color) {  // brazo que rota desde el hombro
     ctx.save();
-    ctx.globalAlpha = a;
-
-    // Shimmer outline when moving (so you can spot it)
-    if (e.moving && a > 0.3) {
-      ctx.globalAlpha = a * 0.5;
-      ctx.fillStyle = "#7bf0d8";
-      body(x, base, w+3, h+2, true);
-      ctx.globalAlpha = a;
-    }
-
-    // Silhouette body (blends dark with background)
-    ctx.fillStyle = "#0d0a12";
-    body(x, base, w, h, false);
+    ctx.translate(x, y);
+    ctx.rotate(ang);
+    ctx.fillStyle = color;
+    ctx.fillRect(-w/2, 0, w, len);
     ctx.restore();
+  }
 
-    function body(cx, by, bw, bh, outline) {
-      const headR = bw*0.34;
-      const hy = by - bh + headR;           // head center y
-      // head
-      ctx.beginPath(); ctx.arc(cx, hy, headR, 0, Math.PI*2); ctx.fill();
-      // torso
-      const torsoTop = hy + headR*0.7;
-      const torsoBot = by - bh*0.42;
-      ctx.fillRect(cx - bw*0.28, torsoTop, bw*0.56, torsoBot - torsoTop);
-      // arms
+  function bodyShape(gm, color, armWob) {   // armWob != null => agita los brazos
+    const cx = gm.x, by = gm.baseY, bw = gm.w, bh = gm.h;
+    ctx.fillStyle = color;
+    const headR = bw*0.34;
+    const hy = by - bh + headR;
+    ctx.beginPath(); ctx.arc(cx, hy, headR, 0, Math.PI*2); ctx.fill();
+    const torsoTop = hy + headR*0.7;
+    const torsoBot = by - bh*0.42;
+    ctx.fillRect(cx - bw*0.28, torsoTop, bw*0.56, torsoBot - torsoTop);
+
+    // Brazos
+    const armLen = (torsoBot - torsoTop) * 1.0;
+    const armW = Math.max(2, bw*0.18);
+    const shoulderY = torsoTop + (torsoBot - torsoTop) * 0.12;
+    if (armWob == null) {
       ctx.fillRect(cx - bw*0.5, torsoTop+1, bw*0.2, (torsoBot-torsoTop)*0.9);
       ctx.fillRect(cx + bw*0.3, torsoTop+1, bw*0.2, (torsoBot-torsoTop)*0.9);
-      // legs
+    } else {
+      // ¡agitando los brazos! izquierdo y derecho en fases opuestas
+      drawArm(cx - bw*0.28, shoulderY, armLen, armW,  (1.9 + Math.sin(armWob) * 0.75), color);
+      drawArm(cx + bw*0.28, shoulderY, armLen, armW, -(1.9 + Math.sin(armWob + Math.PI) * 0.75), color);
+    }
+
+    // Piernas
+    if (armWob == null) {
+      ctx.fillStyle = color;
       ctx.fillRect(cx - bw*0.26, torsoBot, bw*0.22, by - torsoBot);
       ctx.fillRect(cx + bw*0.04, torsoBot, bw*0.22, by - torsoBot);
+    } else {
+      // ¡pataleando al bailar! giran desde la cadera, alternadas
+      const legLen = by - torsoBot;
+      const legW = Math.max(2, bw*0.20);
+      drawArm(cx - bw*0.15, torsoBot, legLen, legW,  Math.sin(armWob + Math.PI) * 0.55, color);
+      drawArm(cx + bw*0.15, torsoBot, legLen, legW,  Math.sin(armWob) * 0.55, color);
+    }
+  }
+
+  function drawEyes(gm, a, col) {
+    const headR = gm.w*0.34;
+    const hy = gm.topY + headR;
+    const ex = gm.w*0.20;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, a));
+    ctx.fillStyle = col;
+    ctx.shadowColor = col; ctx.shadowBlur = 7;
+    const r = Math.max(1.7, gm.w*0.08);
+    ctx.beginPath(); ctx.arc(gm.x - ex, hy, r, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(gm.x + ex, hy, r, 0, Math.PI*2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnemy(e) {
+    const gm = enemyGeom(e);
+
+    if (e.state === "dancing") {
+      // Bailando: totalmente visible, agita los brazos y luego cambia de lugar
+      bodyShape(gm, "#2a1f33", e.wob * 2.2);
+      drawEyes(gm, 1, "#ff5a5a");
+      ctx.fillStyle = "#ffe14d";
+      ctx.font = "8px 'Courier New', monospace"; ctx.textAlign = "center";
+      const ny = gm.topY - 4 - Math.abs(Math.sin(e.wob*3))*3;
+      ctx.fillText(Math.sin(e.wob) > 0 ? "♪" : "♫",
+                   gm.x + Math.sin(e.wob*1.5)*7, ny);
+      return;
+    }
+
+    // Camuflado: cuerpo invisible, solo se ven los OJOS al parpadear
+    if (e.blinkT > 0) {
+      const phase = e.blinkT / e.blinkDur;      // 1 -> 0
+      const a = Math.sin(phase * Math.PI);      // aparecen y desaparecen suave
+      drawEyes(gm, a, "#efff7a");
     }
   }
 
@@ -412,7 +493,7 @@
       const k = 1 - p.t/p.life;
       if (p.txt) {
         ctx.globalAlpha = Math.max(0, k);
-        ctx.fillStyle = "#ffe14d";
+        ctx.fillStyle = p.col || "#ffe14d";
         ctx.font = "bold 9px 'Courier New', monospace";
         ctx.textAlign = "center";
         ctx.fillText(p.txt, p.x, p.y);
@@ -427,14 +508,14 @@
   }
 
   function drawHUD() {
-    // Energy bar
+    // Time bar (se pierde por tiempo)
     ctx.fillStyle = "#000"; ctx.fillRect(6, 6, 84, 9);
     ctx.fillStyle = "#333"; ctx.fillRect(7, 7, 82, 7);
-    const ew = Math.max(0, energy/100) * 82;
-    const ecol = energy > 50 ? "#4ce06a" : energy > 25 ? "#ffd24d" : "#ff4d4d";
-    ctx.fillStyle = ecol; ctx.fillRect(7, 7, ew, 7);
+    const tw = Math.max(0, Math.min(1, timeLeft/30)) * 82;
+    const tcol = timeLeft > 15 ? "#4cc8e0" : timeLeft > 6 ? "#ffd24d" : "#ff4d4d";
+    ctx.fillStyle = tcol; ctx.fillRect(7, 7, tw, 7);
     ctx.fillStyle = "#fff"; ctx.font = "6px 'Courier New', monospace"; ctx.textAlign = "left";
-    ctx.fillText("ENERGIA", 8, 13);
+    ctx.fillText("TIEMPO " + Math.ceil(timeLeft), 8, 13);
 
     // Score
     ctx.fillStyle = "#ffe9a8"; ctx.font = "bold 9px 'Courier New', monospace"; ctx.textAlign = "right";
@@ -474,10 +555,13 @@
     ctx.fillStyle = "#e23b3b"; ctx.font = "12px 'Courier New', monospace";
     ctx.fillText("🥊", W/2, 90);
     ctx.fillStyle = "#eae0c0"; ctx.font = "7px 'Courier New', monospace";
-    ctx.fillText("Los enemigos se camuflan con el paisaje.", W/2, 112);
-    ctx.fillText("Solo los ves cuando SE MUEVEN.", W/2, 123);
+    ctx.fillText("Estan camuflados y quietos. Parpadean:", W/2, 106);
+    ctx.fillText("veras sus OJOS un instante. ¡Ubicalos!", W/2, 116);
+    ctx.fillText("Si tardas, BAILAN y cambian de lugar.", W/2, 126);
     ctx.fillStyle = "#8fe0c0";
-    ctx.fillText("FLECHAS = mover mira    ESPACIO = golpear", W/2, 142);
+    ctx.fillText("FLECHAS = mira    ESPACIO = golpear", W/2, 142);
+    ctx.fillStyle = "#ff9a5a"; ctx.font = "7px 'Courier New', monospace";
+    ctx.fillText("Cada golpe da +TIEMPO. ¡No dejes que se acabe!", W/2, 153);
     ctx.fillStyle = "#fff"; ctx.font = "bold 9px 'Courier New', monospace";
     if (Math.floor(Date.now()/400)%2)
       ctx.fillText("- ENTER o TOCA PARA JUGAR -", W/2, 168);
