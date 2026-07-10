@@ -159,9 +159,9 @@
     const h = 24 + g * g * 90;
     const w = h * 0.42;
     let ox = 0, oy = 0;
-    if (e.state === "dancing") {              // bamboleo del baile
-      ox = Math.sin(e.wob * 2.2) * w * 0.45;
-      oy = -Math.abs(Math.sin(e.wob * 3.0)) * h * 0.18;
+    if (e.state === "dancing") {              // baile: se balancea y brinca
+      ox = Math.sin(e.wob * 2.0) * w * 0.35;
+      oy = -Math.abs(Math.sin(e.wob * 2.4)) * (h * 0.4 + 8);   // ¡brincos grandes!
     }
     const baseY = HORIZON + g * (GROUND_BOTTOM - HORIZON) + g * 4 + oy;
     return { h, w, baseY, topY: baseY - h, x: e.x + ox };
