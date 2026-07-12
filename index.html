@@ -386,15 +386,20 @@
   }
 
   // ---------------- Ataque del jefe ----------------
-  // El jefe lanza una bola de fuego desde su pecho hacia el jugador (cámara).
-  // Vuela ~1.2s creciendo; si llega, roba tiempo. Puedes dispararla para destruirla.
+  // El jefe lanza una de NUESTRAS armas (menos el guante) desde su pecho hacia
+  // el jugador (cámara). Vuela ~1.2s creciendo; si llega, roba tiempo. Puedes
+  // dispararla para destruirla. Cada tiro es un arma distinta al azar.
+  const BOSS_SHOTS = ["anvil", "axe", "spear", "bullet", "bomb"]; // yunque, hacha, lanza, pistola, bomba
+  const BOSS_SHOT_SND = { anvil: sndAnvil, axe: sndThrow, spear: sndThrow, bullet: sndGun, bomb: sndBomb };
   function fireBossShot(e, gm) {
+    const kind = BOSS_SHOTS[Math.floor(Math.random() * BOSS_SHOTS.length)];
     shots.push({
       sx: gm.x, sy: gm.topY + gm.h * 0.42,   // origen (pecho del jefe)
       ex: aimX, ey: H - 2,                    // destino (hacia el jugador)
-      t: 0, dur: 1.2, dead: false, wob: Math.random() * Math.PI * 2
+      t: 0, dur: 1.2, dead: false, wob: Math.random() * Math.PI * 2,
+      kind: kind
     });
-    sndBossShot();
+    (BOSS_SHOT_SND[kind] || sndBossShot)();
   }
 
   // Posición y radio actuales de un proyectil (crecen al acercarse)
@@ -877,17 +882,67 @@
   function drawShots() {
     for (const s of shots) {
       const g = shotGeom(s);
-      const fl = 1 + Math.sin(s.wob) * 0.18;
-      // estela
-      ctx.globalAlpha = 0.5;
-      ctx.fillStyle = "#7a1a10";
-      ctx.beginPath(); ctx.arc(s.sx + (g.x-s.sx)*0.6, s.sy + (g.y-s.sy)*0.5, g.r*0.7, 0, Math.PI*2); ctx.fill();
+      // estela oscura para dar sensación de vuelo y hacerla visible sobre el fondo
+      ctx.globalAlpha = 0.35;
+      ctx.fillStyle = "#000";
+      ctx.beginPath(); ctx.arc(s.sx + (g.x-s.sx)*0.6, s.sy + (g.y-s.sy)*0.5, g.r*0.8, 0, Math.PI*2); ctx.fill();
       ctx.globalAlpha = 1;
-      // núcleo de fuego
-      ctx.fillStyle = "#b02a12"; ctx.beginPath(); ctx.arc(g.x, g.y, g.r*fl, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = "#ff7a2c"; ctx.beginPath(); ctx.arc(g.x, g.y, g.r*0.65*fl, 0, Math.PI*2); ctx.fill();
-      ctx.fillStyle = "#ffe14d"; ctx.beginPath(); ctx.arc(g.x, g.y, g.r*0.3*fl, 0, Math.PI*2); ctx.fill();
+      drawShotWeapon(s, g);
     }
+  }
+
+  // Dibuja el proyectil del jefe con la forma del arma que lanzó, escalado por
+  // cercanía (g.r crece de ~3 a ~16). Girando/orientado hacia el jugador.
+  function drawShotWeapon(s, g) {
+    const r = g.r, sc = r / 6;              // escala aproximada del icono
+    const ang = Math.atan2(s.ey - s.sy, s.ex - s.sx);
+    ctx.save();
+    ctx.translate(g.x, g.y);
+    ctx.shadowColor = "rgba(0,0,0,0.6)"; ctx.shadowBlur = 3;
+
+    if (s.kind === "bomb") {                 // 💣 bomba con mecha chispeante
+      ctx.fillStyle = "#111"; ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#333"; ctx.beginPath(); ctx.arc(-r*0.32, -r*0.32, r*0.32, 0, Math.PI*2); ctx.fill();
+      const fx = r*0.4, fy = -r*0.95;
+      ctx.strokeStyle = "#caa98a"; ctx.lineWidth = Math.max(1, r*0.14);
+      ctx.beginPath(); ctx.moveTo(r*0.2, -r*0.7); ctx.lineTo(fx, fy); ctx.stroke();
+      const sp = r*0.28 * (1.2 + Math.sin(s.wob*2)*0.4);
+      ctx.fillStyle = "#ffd24d"; ctx.beginPath(); ctx.arc(fx, fy, sp, 0, Math.PI*2); ctx.fill();
+      ctx.fillStyle = "#ff7a2c"; ctx.beginPath(); ctx.arc(fx, fy, sp*0.5, 0, Math.PI*2); ctx.fill();
+
+    } else if (s.kind === "anvil") {         // ⚒️ yunque tumbando en el aire
+      ctx.rotate(Math.sin(s.wob*0.6) * 0.35);
+      drawAnvilShape(0, 0, sc);
+
+    } else if (s.kind === "axe") {           // 🪓 hacha girando
+      ctx.rotate(s.wob * 1.6);
+      ctx.strokeStyle = "#8a5a2b"; ctx.lineWidth = Math.max(1.5, r*0.24);
+      ctx.beginPath(); ctx.moveTo(0, -r); ctx.lineTo(0, r); ctx.stroke();
+      ctx.fillStyle = "#cdd3da";
+      ctx.beginPath();
+      ctx.moveTo(0, -r); ctx.lineTo(r*1.25, -r*0.7); ctx.lineTo(r*1.25, 0); ctx.lineTo(0, -r*0.3);
+      ctx.closePath(); ctx.fill();
+
+    } else if (s.kind === "spear") {         // 🗡️ lanza apuntando al jugador
+      ctx.rotate(ang);
+      ctx.strokeStyle = "#9a6b3a"; ctx.lineWidth = Math.max(1.5, r*0.3);
+      ctx.beginPath(); ctx.moveTo(-r*1.7, 0); ctx.lineTo(r, 0); ctx.stroke();
+      ctx.fillStyle = "#d8dde3";
+      ctx.beginPath();
+      ctx.moveTo(r, -r*0.5); ctx.lineTo(r*2, 0); ctx.lineTo(r, r*0.5);
+      ctx.closePath(); ctx.fill();
+
+    } else {                                 // 🔫 bala de pistola con destello
+      ctx.rotate(ang);
+      ctx.fillStyle = "#7a808a"; ctx.fillRect(-r*1.1, -r*0.55, r*0.6, r*1.1);   // casquillo
+      ctx.fillStyle = "#c9a24a";                                                // ojiva
+      ctx.beginPath();
+      ctx.moveTo(-r*0.5, -r*0.55); ctx.lineTo(r*0.6, -r*0.55); ctx.lineTo(r*1.5, 0);
+      ctx.lineTo(r*0.6, r*0.55); ctx.lineTo(-r*0.5, r*0.55);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = "#fff36b"; ctx.beginPath(); ctx.arc(r*1.5, 0, Math.max(1, r*0.22), 0, Math.PI*2); ctx.fill();
+    }
+    ctx.restore();
   }
 
   function drawParticles() {
