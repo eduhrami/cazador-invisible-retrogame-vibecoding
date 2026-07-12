@@ -77,6 +77,7 @@
   const sndClang = () => { beep(700, 0.06, "square", 0.10, 1100); beep(300, 0.10, "triangle", 0.08, 200); };
   const sndEmpty = () => beep(120, 0.06, "square", 0.06, 90);
   const sndReady = () => { beep(500, 0.06, "square", 0.09, 760); setTimeout(()=>beep(760,0.07,"square",0.09,980),70); };
+  const sndBoss  = () => { beep(90, 0.45, "sawtooth", 0.22, 45); setTimeout(()=>beep(70,0.55,"sawtooth",0.20,38),160); };
 
   // ---------------- Input ----------------
   const keys = {};
@@ -113,7 +114,7 @@
   let timeLeft, score, best = 0, killed;
   let aimX, aimY;
   let enemies, particles;
-  let spawnTimer, targetEnemies;
+  let spawnTimer, targetEnemies, bossAt;
   let punch, punchCd, weapon;
   let flash, shake, elapsed, lastTickSec;
   let rocks = makeRocks();
@@ -123,7 +124,7 @@
     timeLeft = 30; score = 0; killed = 0;
     aimX = W/2; aimY = HORIZON - 6;
     enemies = []; particles = [];
-    spawnTimer = 0; targetEnemies = 5;
+    spawnTimer = 0; targetEnemies = 5; bossAt = 10;
     punch = null; punchCd = 0; weapon = 0;
     initWeaponState();
     flash = 0; shake = 0; elapsed = 0; lastTickSec = 6;
@@ -155,12 +156,13 @@
     for (let k = 1; k < tier; k++) if (Math.random() < 0.45) hp++;
     return Math.min(5, hp);
   }
-  function newEnemyProps() {
-    const patience = Math.max(3, 7 - killed * 0.06) * (0.8 + Math.random() * 0.5);
-    const maxHp = rollHp();
+  function newEnemyProps(boss) {
+    const patience = Math.max(3, 7 - killed * 0.06) * (0.8 + Math.random() * 0.5) * (boss ? 2.2 : 1);
+    const maxHp = boss ? 10 : rollHp();  // JEFE = 10 de vida, super super grande
     return {
-      x: 22 + Math.random() * (W - 44),
-      z: 0.62 + Math.random() * 0.28,   // siempre al fondo, cerca del horizonte (no vienen al frente)
+      x: boss ? (46 + Math.random() * (W - 92)) : 22 + Math.random() * (W - 44),
+      z: boss ? (0.48 + Math.random() * 0.08) : 0.62 + Math.random() * 0.28,  // jefe más al frente = enorme
+      boss: !!boss,
       state: "hidden",                  // hidden | dancing
       alive: true,
       maxHp: maxHp, hp: maxHp,          // vida: más vida = más grande y más golpes
@@ -177,8 +179,14 @@
     if (enemies.length >= targetEnemies) return;
     enemies.push(newEnemyProps());
   }
+  // Cada 10 bajas aparece un JEFE gigante (solo uno a la vez). Ignora el tope.
+  function spawnBoss() {
+    if (enemies.some(e => e.boss && e.alive)) return;
+    enemies.push(newEnemyProps(true));
+    sndBoss();
+  }
   function relocate(e) {                 // cambia de lugar tras bailar
-    const p = newEnemyProps();
+    const p = newEnemyProps(e.boss);     // un jefe sigue siendo jefe al reubicarse
     e.x = p.x; e.z = p.z; e.state = "hidden";
     e.patience = p.patience;
     e.maxHp = p.maxHp; e.hp = p.maxHp; e.hurtT = 0;
@@ -188,7 +196,7 @@
 
   function enemyGeom(e) {
     const g = 1 - e.z;                       // 0 lejos .. 1 cerca (más grande)
-    const hpMul = 1 + ((e.maxHp || 1) - 1) * 0.16;  // más vida = cuerpo más grande
+    const hpMul = e.boss ? 2.9 : 1 + ((e.maxHp || 1) - 1) * 0.16;  // JEFE = super super grande
     const h = (24 + g * g * 90) * hpMul;
     const w = h * 0.42;
     let ox = 0, oy = 0;
@@ -316,11 +324,16 @@
     let pts = Math.round((50 + e.z * 150) * (e.maxHp || 1));  // más vida = más puntos
     if (dancing) pts = Math.round(pts * 0.5);  // bailando es más fácil, vale menos
     score += pts;
-    const bonus = Math.max(1.3, 3.0 - killed * 0.05);  // segundos ganados
+    let bonus = Math.max(1.3, 3.0 - killed * 0.05);  // segundos ganados
+    if (e.boss) bonus += 4;                           // el jefe da tiempo extra
     timeLeft = Math.min(timeLeft + bonus, 60);
     spawnParticles(gm.x, gm.topY + gm.h*0.4, pts);
     particles.push({ x: gm.x, y: gm.topY - 8, txt: "+"+bonus.toFixed(1)+"s",
                      col: "#6effa0", life: 1.1, t: 0, vy: -20, vx: 0 });
+    if (e.boss) particles.push({ x: gm.x, y: gm.topY - 18, txt: "¡JEFE ABATIDO!",
+                     col: "#ffd24d", life: 1.6, t: 0, vy: -14, vx: 0 });
+    // Cada 10 bajas aparece un jefe (umbral robusto ante multi-bajas de área)
+    while (killed >= bossAt) { spawnBoss(); bossAt += 10; }
   }
 
   function spawnParticles(x, y, pts) {
@@ -502,6 +515,7 @@
     const tiers = ["#2a1f33", "#33223a", "#3a2b2b", "#3f3330", "#454038", "#4a4642"];
     return tiers[Math.min(tiers.length - 1, maxHp)];
   }
+  function enemyColor(e) { return e.boss ? "#3a0f18" : bodyColor(e.maxHp); }
 
   // Barra de vida encima de la cabeza (solo si aguanta más de un golpe)
   function drawHpBar(gm, e) {
@@ -525,8 +539,8 @@
 
     if (e.state === "dancing") {
       // Bailando: totalmente visible, agita los brazos y luego cambia de lugar
-      bodyShape(gm, bodyColor(e.maxHp), e.wob * 2.2);
-      drawEyes(gm, 1, "#ff5a5a");
+      bodyShape(gm, enemyColor(e), e.wob * 2.2);
+      drawEyes(gm, 1, e.boss ? "#ff2e2e" : "#ff5a5a");
       drawHpBar(gm, e);
       ctx.fillStyle = "#ffe14d";
       ctx.font = "8px 'Courier New', monospace"; ctx.textAlign = "center";
@@ -540,9 +554,20 @@
     if (e.hurtT > 0) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, Math.min(0.9, e.hurtT / 0.45));
-      bodyShape(gm, bodyColor(e.maxHp), null);
+      bodyShape(gm, enemyColor(e), null);
       ctx.restore();
-      drawEyes(gm, 1, "#ff5a5a");
+      drawEyes(gm, 1, e.boss ? "#ff2e2e" : "#ff5a5a");
+      drawHpBar(gm, e);
+      return;
+    }
+
+    // JEFE: silueta enorme siempre visible (acechando), ojos rojos y barra de vida
+    if (e.boss) {
+      ctx.save();
+      ctx.globalAlpha = 0.42 + 0.12 * Math.sin(e.wob * 1.5);
+      bodyShape(gm, enemyColor(e), null);
+      ctx.restore();
+      drawEyes(gm, e.blinkT > 0 ? 1 : 0.55, "#ff2e2e");
       drawHpBar(gm, e);
       return;
     }
@@ -903,7 +928,7 @@
     ctx.fillText("veras sus OJOS un instante. ¡Ubicalos!", W/2, 113);
     ctx.fillText("Si tardas, BAILAN y cambian de lugar.", W/2, 122);
     ctx.fillStyle = "#ff9a9a";
-    ctx.fillText("Los mas GRANDES aguantan varios golpes.", W/2, 132);
+    ctx.fillText("Grandes aguantan mas. ¡Cada 10, un JEFE!", W/2, 132);
     ctx.fillStyle = "#8fe0c0";
     ctx.fillText("FLECHAS = mira    ESPACIO = disparar", W/2, 142);
     ctx.fillStyle = "#c0b0ff";
