@@ -158,11 +158,13 @@
   }
   function newEnemyProps(boss) {
     const patience = Math.max(3, 7 - killed * 0.06) * (0.8 + Math.random() * 0.5) * (boss ? 2.2 : 1);
-    const maxHp = boss ? 10 : rollHp();  // JEFE = 10 de vida, super super grande
+    const maxHp = boss ? 15 : rollHp();  // JEFE = 15 de vida, super super grande y móvil
+    const bspeed = 26 + Math.min(44, killed * 0.5);   // el jefe se mueve más rápido con el tiempo
     return {
       x: boss ? (46 + Math.random() * (W - 92)) : 22 + Math.random() * (W - 44),
       z: boss ? (0.48 + Math.random() * 0.08) : 0.62 + Math.random() * 0.28,  // jefe más al frente = enorme
       boss: !!boss,
+      vx: boss ? (Math.random() < 0.5 ? -1 : 1) * bspeed : 0,  // patrulla horizontal (solo el jefe)
       state: "hidden",                  // hidden | dancing
       alive: true,
       maxHp: maxHp, hp: maxHp,          // vida: más vida = más grande y más golpes
@@ -203,6 +205,8 @@
     if (e.state === "dancing") {              // baile: se balancea y brinca
       ox = Math.sin(e.wob * 2.0) * w * 0.35;
       oy = -Math.abs(Math.sin(e.wob * 2.4)) * (h * 0.4 + 8);   // ¡brincos grandes!
+    } else if (e.boss) {                       // el jefe flota/cabecea mientras patrulla
+      oy = Math.sin(e.wob * 1.1) * 7;
     }
     const baseY = HORIZON + g * (GROUND_BOTTOM - HORIZON) + g * 4 + oy;
     return { h, w, baseY, topY: baseY - h, x: e.x + ox };
@@ -220,6 +224,20 @@
       if (!e.alive) continue;
       e.wob += dt * 6;
       if (e.hurtT > 0) e.hurtT -= dt;
+
+      // El JEFE no se camufla ni baila: patrulla de lado a lado (blanco móvil)
+      if (e.boss) {
+        e.x += e.vx * dt;
+        const m = enemyGeom(e).w * 0.5 + 6;
+        if (e.x < m)       { e.x = m;       e.vx = Math.abs(e.vx); }
+        if (e.x > W - m)   { e.x = W - m;   e.vx = -Math.abs(e.vx); }
+        // parpadeo solo estético de los ojos
+        if (e.blinkT > 0) e.blinkT -= dt;
+        else { e.blinkIn -= dt; if (e.blinkIn <= 0) {
+          e.blinkDur = e.blinkT = 0.18 + Math.random() * 0.2;
+          e.blinkIn = 0.6 + Math.random() * 1.2; } }
+        continue;
+      }
 
       if (e.state === "hidden") {
         // Ciclo de parpadeo de ojos
@@ -309,6 +327,11 @@
     if (e.hp <= 0) { killEnemy(e, gm); return true; }
     // Sobrevivió: se revela un instante, chispa metálica y pips de vida
     e.hurtT = 0.45;
+    // ¡Cada golpe acertado da un poco de tiempo! (recompensa por pegarle a los tanques)
+    const hitBonus = 0.2 * dmg;
+    timeLeft = Math.min(timeLeft + hitBonus, 60);
+    particles.push({ x: gm.x, y: gm.topY - 6, txt: "+" + hitBonus.toFixed(1) + "s",
+      col: "#8fe0c0", life: 0.8, t: 0, vy: -22, vx: 0 });
     for (let i = 0; i < 6; i++) {
       const a = Math.random()*Math.PI*2, sp = 15 + Math.random()*45;
       particles.push({ x: gm.x, y: gm.topY + gm.h*0.4, vx: Math.cos(a)*sp, vy: Math.sin(a)*sp - 15,
@@ -928,13 +951,13 @@
     ctx.fillText("veras sus OJOS un instante. ¡Ubicalos!", W/2, 113);
     ctx.fillText("Si tardas, BAILAN y cambian de lugar.", W/2, 122);
     ctx.fillStyle = "#ff9a9a";
-    ctx.fillText("Grandes aguantan mas. ¡Cada 10, un JEFE!", W/2, 132);
+    ctx.fillText("Cada 10 bajas: un JEFE enorme que se MUEVE.", W/2, 132);
     ctx.fillStyle = "#8fe0c0";
     ctx.fillText("FLECHAS = mira    ESPACIO = disparar", W/2, 142);
     ctx.fillStyle = "#c0b0ff";
     ctx.fillText("1-6 o Q/E = arma. Cada una se RECARGA.", W/2, 152);
     ctx.fillStyle = "#ff9a5a";
-    ctx.fillText("Guante=debil e infinito. Bomba=fuerte y lenta.", W/2, 162);
+    ctx.fillText("¡Cada GOLPE que aciertes te da +TIEMPO!", W/2, 162);
     ctx.fillStyle = "#fff"; ctx.font = "bold 9px 'Courier New', monospace";
     if (Math.floor(Date.now()/400)%2)
       ctx.fillText("- ENTER o TOCA PARA JUGAR -", W/2, 175);
